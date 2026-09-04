@@ -3,20 +3,21 @@
 % Menghasilkan dataset window berlabel untuk pelatihan TCN, langsung dari berkas
 % mentah data/raw/case*.mat.
 %
-% Urutan tahap (sesuai proposal skripsi):
-%   tambal sampel terklip -> FIR band-stop 49-51 Hz -> resample ke 128 Hz
-%   -> low-pass bersama 51,2 Hz -> koreksi DC offset -> segmentasi + label + normalisasi
+% Urutan tahap (diperbarui 4 September 2026, lihat "RIWAYAT PERUBAHAN FILTER" di
+% bawah untuk alasannya):
+%   resample ke 128 Hz -> penyaringan bersama (notch IIR 50 Hz + high-pass 0,5 Hz
+%   + low-pass 51,2 Hz, semuanya di kisi 128 Hz) -> koreksi DC offset
+%   -> segmentasi + label + normalisasi
 %
-% Porting dari prototipe Python (commit 81e14e4, notebooks/preprocessing.ipynb).
-% Tahap PEMROSESAN SINYAL ditulis supaya hasilnya COCOK PERSIS dengan prototipe itu
-% -- lihat catatan "kesetaraan numerik" di bawah. Kecocokan itu dipakai sebagai uji
-% kebenaran porting, dan sudah diverifikasi: jumlah window, waktu, dan pct_clipped
-% identik untuk keduapuluh empat subjek.
+% Porting awal dari prototipe Python (commit 81e14e4, notebooks/preprocessing.ipynb).
+% Tahap RESAMPLE dan PERSENTIL masih ditulis supaya hasilnya cocok persis dengan
+% prototipe itu -- lihat catatan "kesetaraan numerik" di bawah. Tahap PENYAPISAN
+% (filtering) TIDAK LAGI mengikuti prototipe Python sejak 4 September 2026 -- lihat
+% riwayat perubahan di bawah.
 %
-% Tahap PELABELAN sengaja BERBEDA sejak 2 September 2026: prototipe memakai ambang
-% tunggal (BIS >= 65 = Sadar), berkas ini memakai skema tiga zona dengan zona transisi
-% 65-85 dibuang (lihat blok konstanta). Jadi jumlah window keluaran kedua berkas TIDAK
-% lagi sama, dan itu memang disengaja -- bukan tanda porting yang rusak.
+% Tahap PELABELAN sengaja BERBEDA dari prototipe sejak 2 September 2026: prototipe
+% memakai ambang tunggal (BIS >= 65 = Sadar), berkas ini memakai skema tiga zona
+% dengan zona transisi 65-85 dibuang (lihat blok konstanta).
 %
 % Keluaran: data/processed/windows.mat  (X, y, case_id, window_end_time_s, pct_clipped)
 %
@@ -26,11 +27,46 @@
 %   Direktori kerja tidak berpengaruh -- path diturunkan dari lokasi berkas ini.
 %
 % ---------------------------------------------------------------------------------
-% CATATAN KESETARAAN NUMERIK DENGAN scipy
+% RIWAYAT PERUBAHAN FILTER (4 September 2026)
 %
-% Tiga tempat MATLAB berbeda default dengan Python. Ketiganya ditangani eksplisit
-% lewat fungsi lokal di bagian bawah berkas ini, supaya hasilnya bisa dibandingkan
-% angka-per-angka dengan prototipe:
+% Sebelumnya tahap penyapisan memakai FIR band-stop 49-51 Hz (dihitung dari lebar
+% transisi, diterapkan SEBELUM resample di laju asli subjek) diikuti low-pass
+% bersama 51,2 Hz SESUDAH resample. Alasan awal memilih FIR band-stop adalah
+% menyamakan metode dengan pra-pemrosesan skripsi teman (CTXSEG, yang memegang
+% tahap ini pada diagram blok sistem) -- tapi setelah kode teman yang sesungguhnya
+% diperiksa, metodenya ternyata BUKAN FIR band-stop, melainkan notch IIR (penempatan
+% zero-pole manual di 50 Hz) diikuti bandpass 0,5-63 Hz. Supaya benar-benar
+% menyamakan metode (bukan cuma menyamakan target frekuensi), tahap penyapisan
+% diganti mengikuti pendekatan itu: notch IIR 50 Hz + high-pass 0,5 Hz, sambil
+% mempertahankan low-pass 51,2 Hz (bukan 63 Hz) karena alasannya berbeda dan tetap
+% berlaku -- menyamakan cutoff anti-aliasing decimate() default pada jalur data uji
+% Muse2 256 Hz, tidak terkait pemilihan metode notch.
+%
+% Notch dan high-pass BARU ini sengaja dijalankan SESUDAH resample (di kisi 128 Hz
+% pasti/terukur), bukan SEBELUM resample seperti band-stop FIR lama (di laju asli
+% yang cuma ~124,8 Hz, bukan 128 Hz sungguhan). Kalau notch/high-pass dijalankan
+% sebelum resample dengan fn=Fs/2 memakai Fs=128 Hz tetap (seperti kode aslinya di
+% skripsi teman), cutoff efektifnya bergeser ~2,5% dari yang diklaim -- persis
+% masalah "menebak laju sampling" yang sudah diidentifikasi di tempat lain berkas
+% ini. Menjalankannya sesudah resample menghindari masalah itu sepenuhnya karena
+% fs=128 Hz di titik itu bukan asumsi, melainkan hasil resample yang sudah pasti.
+%
+% Tahap TAMBAL SAMPEL TERKLIP (interpolasi linear sebelum filtering) juga DIHAPUS
+% pada tanggal yang sama. Window dengan sampel terklip sekarang dipakai APA ADANYA
+% (belum ditambal), menyamakan dengan pipeline teman yang tidak punya penanganan
+% clipping. Kebijakan sebelumnya (menambal tapi tidak membuang window) didasarkan
+% pada bukti terukur bahwa tanpa tambal, spektrum terdistorsi sistematis ke frekuensi
+% tinggi (delta +0,6 dB s/d gamma +4,2 dB pada percobaan dengan/tanpa tambal) --
+% bukti itu masih berlaku, jadi kalau perbedaan spektral latih-vs-uji karena clipping
+% ternyata bermasalah pada evaluasi akhir, ini kandidat pertama yang perlu ditinjau
+% ulang. Kolom pct_clipped tetap dihitung dan disimpan sebagai metadata per window
+% (dari mask sampel yang menempel di batas ADC pada sinyal mentah), jadi datanya
+% tetap tersedia untuk dianalisis meski tidak lagi dipakai menambal atau menggugurkan.
+% ---------------------------------------------------------------------------------
+% CATATAN KESETARAAN NUMERIK DENGAN scipy (masih berlaku untuk RESAMPLE & PERSENTIL)
+%
+% Dua tempat MATLAB berbeda default dengan Python, ditangani eksplisit lewat fungsi
+% lokal di bagian bawah berkas ini:
 %
 %   1. RESAMPLE. scipy.signal.resample berbasis FFT; resample() MATLAB berbasis
 %      polyphase FIR dan butuh rasio p/q bilangan bulat. Untuk rasio di sini
@@ -42,20 +78,8 @@
 %      numpy.percentile default memakai i/(n-1). Untuk IQR pada window 3.840 sampel
 %      selisihnya kecil tapi nyata. Dipakai persentil_numpy().
 %
-%   3. rfft/irfft. MATLAB tidak punya padanan langsung; disusun manual lewat
-%      pencerminan konjugat di irfft_numpy().
-%
-% SATU SELISIH YANG TIDAK DIHILANGKAN (disengaja, sudah diukur):
-%   filtfilt() MATLAB dan sosfiltfilt() scipy memakai panjang padding tepi yang
-%   berbeda (scipy padlen=27 untuk filter ini). Koefisien SOS-nya sendiri IDENTIK.
-%   Akibatnya hanya di tepi sinyal:
-%     - bagian tengah sinyal cocok sampai 3,8e-10
-%     - ~30 sampel di kedua ujung berbeda sampai 1,2e-01
-%   Diukur pada case1 (613 window): 612 window cocok sampai 9,3e-10; hanya window
-%   PERTAMA yang terpengaruh (selisih maks 0,0747, korelasi 0,9999945).
-%   Dibiarkan apa adanya -- filtfilt() bawaan adalah perilaku MATLAB yang benar untuk
-%   sistem final; menyamakan padding ke scipy justru berarti meniru detail implementasi
-%   yang bukan bagian dari spesifikasi.
+%   rfft/irfft: MATLAB tidak punya padanan langsung; disusun manual lewat
+%   pencerminan konjugat di irfft_numpy().
 % ---------------------------------------------------------------------------------
 
 clear; clc;
@@ -78,15 +102,23 @@ BIS_AMBANG_BAWAH = 65;    % BIS <  65          -> Tidak Sadar
 BIS_AMBANG_ATAS  = 85;    % BIS >  85          -> Sadar
                           % 65 <= BIS <= 85    -> dibuang (zona transisi)
 
-BANDSTOP_LO     = 49.0;   % Hz, tepi bawah stopband FIR
-BANDSTOP_HI     = 51.0;   % Hz, tepi atas stopband FIR
-BANDSTOP_TRANS  = 1.0;    % Hz, lebar transisi -> menentukan jumlah tap
-LOWPASS_CUTOFF  = 51.2;   % Hz, = 0,8 x 64 Hz (0,8 x Nyquist target)
+% Notch IIR 50 Hz: penempatan zero-pole manual, menyamakan metode dengan
+% pra-pemrosesan skripsi teman (lihat "RIWAYAT PERUBAHAN FILTER" di atas berkas).
+% NOTCH_WIDTH mengatur seberapa jauh pole didekatkan ke zero -- makin kecil, makin
+% sempit notch-nya (lebih tepat sasaran tapi respons transiennya lebih panjang).
+NOTCH_F0        = 50.0;   % Hz, frekuensi jala-jala PLN
+NOTCH_WIDTH     = 0.6;    % 0-1, jarak relatif pole dari unit circle
+HIGHPASS_CUTOFF = 0.5;    % Hz, menyamakan komponen high-pass pada bandpass() teman
+LOWPASS_CUTOFF  = 51.2;   % Hz, = 0,8 x 64 Hz (0,8 x Nyquist target) -- alasannya
+                          % tidak terkait notch/high-pass di atas, lihat komentar
+                          % di fungsi lowpass_bersama()
 
 % TIDAK ADA AMBANG CLIPPING (keputusan 2 September 2026). Window yang mengandung
 % sampel terklip TETAP DIPAKAI seluruhnya. Proporsi sampel terkliipnya tetap dihitung
 % dan disimpan sebagai pct_clipped -- jadi kalau nanti perlu disaring atau dianalisis,
-% datanya sudah tersedia tanpa menjalankan ulang pipeline.
+% datanya sudah tersedia tanpa menjalankan ulang pipeline. Sampel terklip TIDAK LAGI
+% ditambal sebelum filtering (dihapus 4 September 2026, lihat "RIWAYAT PERUBAHAN
+% FILTER" di atas berkas) -- dipakai apa adanya.
 WINDOW_S        = 30;     % detik
 STEP_S          = 5;      % detik, disamakan dengan BIS_INTERVAL
 
@@ -122,11 +154,11 @@ if ~isfolder(DIR_HASIL), mkdir(DIR_HASIL); end
 
 fprintf('FS_TARGET=%d Hz | window %d sampel (%ds) | stride %d sampel (%ds)\n', ...
     FS_TARGET, WIN_N, WINDOW_S, STEP_N, STEP_S);
-fprintf('FIR band-stop %.1f-%.1f Hz (transisi %.1f Hz) | low-pass %.1f Hz\n', ...
-    BANDSTOP_LO, BANDSTOP_HI, BANDSTOP_TRANS, LOWPASS_CUTOFF);
+fprintf('Notch %.1f Hz (IIR, width %.1f) | high-pass %.1f Hz | low-pass %.1f Hz\n', ...
+    NOTCH_F0, NOTCH_WIDTH, HIGHPASS_CUTOFF, LOWPASS_CUTOFF);
 fprintf('Label: BIS<%d Tidak Sadar | BIS>%d Sadar | %d-%d dibuang (zona transisi)\n', ...
     BIS_AMBANG_BAWAH, BIS_AMBANG_ATAS, BIS_AMBANG_BAWAH, BIS_AMBANG_ATAS);
-fprintf('Clipping: tidak menggugurkan window, hanya dicatat sebagai pct_clipped\n\n');
+fprintf('Clipping: tidak ditambal, tidak menggugurkan window, dicatat sebagai pct_clipped\n\n');
 
 %% ============================ URUTAN SUBJEK ============================
 % Diurutkan numerik (case1, case2, ..., case24), bukan leksikografis -- supaya
@@ -200,30 +232,29 @@ for i = 1:n_subjek
         fig.terklip  = terklip;
     end
 
-    % ---- Tambal sampel terklip (interpolasi linear dari titik sah terdekat).
-    eeg = tambal_terklip(eeg, terklip);
-    if rekam_figur, fig.tertambal = eeg; end
-
-    % ---- FIR band-stop 49-51 Hz, zero-phase.
-    eeg = bandstop_fir(eeg, implied_fs, BANDSTOP_LO, BANDSTOP_HI, BANDSTOP_TRANS);
-    if rekam_figur, fig.bandstop = eeg; end
-
     % ---- Resample ke laju target. n_target dihitung dari DURASI terukur, bukan dari
     % rasio sampel -- inilah yang menjamin ujung tiap window berhimpit persis dengan
-    % satu titik BIS (5 detik x 128 Hz = 640 sampel bulat).
+    % satu titik BIS (5 detik x 128 Hz = 640 sampel bulat). Dijalankan LANGSUNG pada
+    % sinyal mentah (belum ditambal, belum disaring) -- lihat "RIWAYAT PERUBAHAN
+    % FILTER" di header berkas untuk alasan urutan ini.
     n_target = round(n_eeg / implied_fs * FS_TARGET);
     assert(n_target == n_bis * BIS_INTERVAL * FS_TARGET, ...
         '%s: n_target %d != n_bis*5*128 %d', nama_case, n_target, n_bis*BIS_INTERVAL*FS_TARGET);
     eeg = resample_fft(eeg, n_target);
     if rekam_figur, fig.resample = eeg; end
 
-    % ---- Low-pass bersama 51,2 Hz di kisi 128 Hz. Tahap inilah yang menyamakan bentuk
-    % spektral jalur data latih dan jalur data uji (Muse 2). Perlu karena cutoff
-    % anti-aliasing decimate() ternormalisasi terhadap laju SUMBER, dan kedua jalur
-    % bersumber dari laju berbeda (~124,8 Hz vs 256 Hz); tanpa tahap bersama ini
-    % pita 52-64 Hz kedua jalur berbeda jauh.
+    % ---- Penyaringan bersama di kisi 128 Hz: notch IIR 50 Hz + high-pass 0,5 Hz +
+    % low-pass 51,2 Hz. Ketiganya dijalankan SESUDAH resample supaya fs=128 Hz di
+    % titik ini pasti/terukur (bukan asumsi) -- lihat "RIWAYAT PERUBAHAN FILTER" di
+    % header berkas. Low-pass 51,2 Hz alasannya berbeda dari notch/high-pass: itu
+    % yang menyamakan bentuk spektral jalur data latih dan jalur data uji (Muse 2),
+    % karena cutoff anti-aliasing decimate() ternormalisasi terhadap laju SUMBER, dan
+    % kedua jalur bersumber dari laju berbeda (~124,8 Hz vs 256 Hz); tanpa tahap
+    % bersama ini pita 52-64 Hz kedua jalur berbeda jauh.
+    eeg = notch_iir(eeg, FS_TARGET, NOTCH_F0, NOTCH_WIDTH);
+    eeg = highpass_bersama(eeg, FS_TARGET, HIGHPASS_CUTOFF);
     eeg = lowpass_bersama(eeg, FS_TARGET, LOWPASS_CUTOFF);
-    if rekam_figur, fig.lowpass = eeg; end
+    if rekam_figur, fig.tersaring = eeg; end
 
     % ---- Mask clipping dipetakan ke kisi baru dengan tetangga-terdekat (biner,
     % jadi bukan interpolasi linear).
@@ -302,7 +333,7 @@ fprintf('\nTotal waktu: %.1f detik\n', toc(t_mulai_total));
 
 if ~isempty(FIGURE_CASE)
     if fig.aktif
-        tampilkan_figur(fig, FS_TARGET, BANDSTOP_LO, BANDSTOP_HI, LOWPASS_CUTOFF, ...
+        tampilkan_figur(fig, FS_TARGET, NOTCH_F0, HIGHPASS_CUTOFF, LOWPASS_CUTOFF, ...
             BIS_AMBANG_BAWAH, BIS_AMBANG_ATAS, BIS_INTERVAL, FIGURE_ZOOM_S, ...
             FIGURE_ZOOM_MODE, FIGURE_ZOOM_DARI);
     else
@@ -312,42 +343,42 @@ end
 
 %% ============================ FUNGSI LOKAL ============================
 
-function x = tambal_terklip(x, terklip)
-% Ganti sampel yang menempel di batas ADC dengan interpolasi linear dari titik sah
-% terdekat. Dilakukan pada sinyal PENUH sebelum filtering, supaya nilai salah tidak
-% menyebar ke tetangganya lewat filter zero-phase.
-    if ~any(terklip), return; end
-    idx = 1:numel(x);
-    sah = ~terklip;
-    x(terklip) = interp1(idx(sah), x(sah), idx(terklip), 'linear', 'extrap');
+function y = notch_iir(x, fs, f0, notch_width)
+% Notch IIR lewat penempatan zero-pole manual, menyamakan metode dengan
+% pra-pemrosesan skripsi teman (CTXSEG) yang memegang tahap ini pada diagram blok
+% sistem -- lihat "RIWAYAT PERUBAHAN FILTER" di header berkas.
+%
+% Zero ditempatkan TEPAT di unit circle pada frekuensi f0 (penolakan sempurna di
+% titik itu); pole ditempatkan sedikit ke dalam (dikalikan 1-notch_width) supaya
+% filter stabil sekaligus membuat notch-nya tidak sesempit satu titik matematis.
+%
+% NORMALISASI GAIN (penambahan terhadap desain aslinya -- lihat "RIWAYAT PERUBAHAN
+% FILTER" di header berkas): poly(zeros)/poly(poles) tanpa pembagi gain punya
+% penguatan >1 di luar titik notch (radius pole jauh lebih kecil dari radius zero),
+% sekitar 2x di dekat DC untuk f0=50 Hz, fs=128 Hz, notch_width=0,6 -- dan karena
+% filtfilt menerapkan filter dua arah, keluar jadi ~4x. Dibagi di sini dengan gain
+% pada DC supaya passband-nya mendekati satu, TANPA mengubah lebar/kedalaman notch
+% itu sendiri (radius dan sudut zero/pole tidak disentuh, cuma skala keseluruhan b).
+    fn = fs / 2;
+    freqRatio = f0 / fn;
+    zeros_ = [exp(1j*pi*freqRatio), exp(-1j*pi*freqRatio)];
+    poles_ = (1 - notch_width) * zeros_;
+    b = poly(zeros_);
+    a = poly(poles_);
+    gain_dc = polyval(b, 1) / polyval(a, 1);
+    b = b / gain_dc;
+    y = filtfilt(b, a, x);
 end
 
 
-function y = bandstop_fir(x, fs, lo, hi, transisi_hz)
-% FIR band-stop, zero-phase.
+function y = highpass_bersama(x, fs, cutoff)
+% High-pass, menyamakan komponen 0,5 Hz pada bandpass() pra-pemrosesan skripsi
+% teman -- lihat "RIWAYAT PERUBAHAN FILTER" di header berkas.
 %
-% Jumlah tap DIHITUNG dari lebar transisi dalam Hz (aturan jendela Hamming:
-% n ~ 3,3*fs/df), bukan angka tetap. Alasannya: FIR dirancang di frekuensi
-% ternormalisasi, jadi jumlah tap tetap akan memberi respons berbeda di jalur latih
-% (fs~124,8 Hz) dan jalur uji Muse 2 (fs=256 Hz). Dengan tap ikut skala fs, respons
-% dalam satuan Hz identik di kedua jalur (selisih <0,1 dB).
-%
-% filtfilt (zero-phase) WAJIB: FIR satu arah menggeser sinyal (n_tap-1)/2 sampel --
-% pada 413 tap @124,8 Hz itu 1,65 detik -- dan pergeseran sebesar itu merusak
-% keselarasan window terhadap titik BIS.
-    n_tap = ceil(3.3 * fs / transisi_hz);
-    if mod(n_tap, 2) == 0
-        n_tap = n_tap + 1;   % ganjil -> FIR tipe I (simetris), nol di tengah stopband terjamin
-    end
-    % fir1: argumen pertama ORDE = n_tap-1, frekuensi ternormalisasi thd Nyquist (bukan Hz)
-    b = fir1(n_tap - 1, [lo hi] / (fs/2), 'stop');
-
-    n_min = 3 * (n_tap - 1);   % syarat panjang filtfilt
-    assert(numel(x) > n_min, ...
-        'Sinyal terlalu pendek untuk filtfilt: %d sampel, minimal %d (%.1f detik @%.1f Hz)', ...
-        numel(x), n_min, n_min/fs, fs);
-
-    y = filtfilt(b, 1, x);
+% Menghilangkan drift sangat lambat (di bawah cutoff) yang tidak sepenuhnya
+% dihilangkan oleh tahap Koreksi DC Offset -- DC offset hanya menghilangkan
+% komponen 0 Hz murni, bukan osilasi pelan di dekat 0 Hz.
+    y = highpass(x, cutoff, fs);
 end
 
 
@@ -551,16 +582,17 @@ function y = irfft_numpy(Xpos, n)
 end
 
 
-function tampilkan_figur(F, fs_target, bs_lo, bs_hi, lp_cut, ...
+function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, ...
                           amb_bawah, amb_atas, bis_interval, zoom_s, zoom_mode, zoom_dari)
 % Menampilkan satu subjek di tiap tahap pipeline: tiga figur, semuanya digambar dari
 % data yang DITANGKAP saat pipeline berjalan (bukan dihitung ulang), jadi yang terlihat
 % benar-benar sinyal yang masuk ke dataset.
 %
-% Catatan sumbu waktu -- ini yang paling gampang salah: tahap 1-3 masih di laju ASLI
-% subjek (implied_fs, ~123-125,5 Hz), tahap 4-6 sudah di 128 Hz. Keduanya digambar
-% terhadap waktu ABSOLUT dalam detik supaya sejajar. Memakai 128 Hz untuk tahap 1-3
-% akan menggeser sumbunya 2,53%.
+% Catatan sumbu waktu -- ini yang paling gampang salah: tahap 1 (mentah) masih di laju
+% ASLI subjek (implied_fs, ~123-125,5 Hz); tahap 2-4 (resample, tersaring, DC offset)
+% sudah di 128 Hz karena resample dijalankan lebih dulu -- lihat "RIWAYAT PERUBAHAN
+% FILTER" di header berkas. Keduanya digambar terhadap waktu ABSOLUT dalam detik
+% supaya sejajar. Memakai 128 Hz untuk tahap mentah akan menggeser sumbunya 2,53%.
 
     fs0 = F.fs_asli;
     n0  = numel(F.mentah);
@@ -605,23 +637,22 @@ function tampilkan_figur(F, fs_target, bs_lo, bs_hi, lp_cut, ...
         fs0, fs_target, sum(F.terklip(j0)));
 
     %% ---------------- FIGUR 1: domain waktu, tahap demi tahap ----------------
-    % Enam panel, satu per tahap pipeline -- murni perbandingan bentuk sinyal antar
+    % Empat panel, satu per tahap pipeline -- murni perbandingan bentuk sinyal antar
     % tahap. Efek penapisan sengaja TIDAK ditunjukkan di sini: pada skala-y sinyal
     % penuh yang dibuang penapis terlalu kecil untuk terlihat, dan bukti kerjanya
     % sudah disajikan di Figur 2 (spektrum) tempat perbedaannya memang terbaca.
     figure('Name', sprintf('%s - tahap pemrosesan (domain waktu)', F.nama), ...
-           'Color', 'w', 'Position', [60 40 1000 900]);
-    tl = tiledlayout(6, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
+           'Color', 'w', 'Position', [60 40 1000 700]);
+    tl = tiledlayout(4, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
 
     biru = [0.10 0.35 0.65];
 
     tahap = { ...
         w0, F.mentah(j0),    sprintf('1. Sinyal mentah  (%.2f Hz)', fs0),                    1 ; ...
-        w0, F.tertambal(j0), '2. Setelah tambal sampel terklip (interpolasi linear)',        0 ; ...
-        w0, F.bandstop(j0),  sprintf('3. Setelah FIR band-stop %.0f-%.0f Hz (zero-phase)', bs_lo, bs_hi), 0 ; ...
-        w1, F.resample(j1),  sprintf('4. Setelah resample ke %d Hz', fs_target),             0 ; ...
-        w1, F.lowpass(j1),   sprintf('5. Setelah low-pass bersama %.1f Hz', lp_cut),         0 ; ...
-        w1, F.dc(j1),        '6. Setelah koreksi DC offset (siap disegmentasi)',             0 };
+        w1, F.resample(j1),  sprintf('2. Setelah resample ke %d Hz', fs_target),             0 ; ...
+        w1, F.tersaring(j1), sprintf('3. Setelah penyaringan bersama (notch %.0f Hz + high-pass %.1f Hz + low-pass %.1f Hz)', ...
+                                      notch_f0, hp_cut, lp_cut),                              0 ; ...
+        w1, F.dc(j1),        '4. Setelah koreksi DC offset (siap disegmentasi)',             0 };
 
     for k = 1:size(tahap, 1)
         nexttile; hold on
@@ -646,52 +677,51 @@ function tampilkan_figur(F, fs_target, bs_lo, bs_hi, lp_cut, ...
     %% ---------------- FIGUR 2: spektrum tiap tahap ----------------
     % Di domain waktu efek penapis hampir tak terlihat; di sinilah bedanya muncul.
     %
-    % Kurva "setelah resample" sengaja dipertahankan meski berimpit dengan "setelah
-    % band-stop": keberimpitan itulah hasilnya, yaitu bukti bahwa perubahan laju
-    % ~125 -> 128 Hz tidak mengubah isi spektral sinyal. Kurva itu juga satu-satunya
-    % yang memuat pita di atas Nyquist asli subjek -- pita yang baru ada setelah
-    % resample -- sehingga sekaligus menunjukkan tidak ada aliasing yang tersuntik
-    % ke sana (PSD-nya ~88 dB di bawah pita sinyal).
+    % Kurva "setelah resample" sengaja dipertahankan meski berimpit dengan "mentah":
+    % keberimpitan itulah hasilnya, yaitu bukti bahwa perubahan laju ~125 -> 128 Hz
+    % tidak mengubah isi spektral sinyal (resample dijalankan SEBELUM penyaringan --
+    % lihat "RIWAYAT PERUBAHAN FILTER" di header berkas). Kurva resample juga
+    % satu-satunya yang memuat pita di atas Nyquist asli subjek -- pita yang baru ada
+    % setelah resample -- sehingga sekaligus menunjukkan tidak ada aliasing yang
+    % tersuntik ke sana.
     figure('Name', sprintf('%s - spektrum tiap tahap', F.nama), ...
            'Color', 'w', 'Position', [120 60 1100 620]);
 
-    [P1, f1] = pwelch(F.mentah,   hann(4096), 2048, 8192, fs0);
-    [P3, f3] = pwelch(F.bandstop, hann(4096), 2048, 8192, fs0);
-    [P4, f4] = pwelch(F.resample, hann(4096), 2048, 8192, fs_target);
-    [P5, f5] = pwelch(F.lowpass,  hann(4096), 2048, 8192, fs_target);
+    [P1, f1] = pwelch(F.mentah,    hann(4096), 2048, 8192, fs0);
+    [P2, f2] = pwelch(F.resample,  hann(4096), 2048, 8192, fs_target);
+    [P3, f3] = pwelch(F.tersaring, hann(4096), 2048, 8192, fs_target);
     dB = @(P) 10*log10(max(P, realmin));
 
     for panel = 1:2
         subplot(1, 2, panel); hold on
         plot(f1, dB(P1), 'LineWidth', 1.0, 'Color', [0.60 0.60 0.60]);
-        % Band-stop tebal solid, resample tipis putus-putus DI ATASNYA. Keduanya
-        % berimpit (selisih median <0,2 dB, RMS <0,6 dB), jadi kalau digambar sama
-        % tebal dan sama-sama solid yang satu menutupi yang lain sepenuhnya dan
-        % pembaca mengira ada tahap yang hilang. Dengan garis putus, oranye di
+        % Mentah tebal solid, resample tipis putus-putus DI ATASNYA. Keduanya
+        % berimpit (belum ada penyaringan apa pun di titik ini), jadi kalau digambar
+        % sama tebal dan sama-sama solid yang satu menutupi yang lain sepenuhnya dan
+        % pembaca mengira ada tahap yang hilang. Dengan garis putus, hijau di
         % bawahnya tetap terlihat di sela-sela dan keberimpitannya justru terbaca.
-        plot(f3, dB(P3), 'LineWidth', 2.2, 'Color', [0.90 0.55 0.10]);
-        plot(f4, dB(P4), 'LineWidth', 1.0, 'Color', [0.15 0.50 0.25], 'LineStyle', '--');
-        plot(f5, dB(P5), 'LineWidth', 1.2, 'Color', [0.10 0.35 0.65]);
-        xline(bs_lo,  ':',  'Color', [0.5 0.5 0.5]);
-        xline(bs_hi,  ':',  'Color', [0.5 0.5 0.5]);
-        xline(lp_cut, '--', sprintf('%.1f Hz', lp_cut), 'Color', [0.75 0.10 0.10], ...
+        plot(f2, dB(P2), 'LineWidth', 1.0, 'Color', [0.15 0.50 0.25], 'LineStyle', '--');
+        plot(f3, dB(P3), 'LineWidth', 1.6, 'Color', [0.10 0.35 0.65]);
+        xline(hp_cut,   ':',  'Color', [0.5 0.5 0.5]);
+        xline(notch_f0, ':',  sprintf('notch %.0f Hz', notch_f0), 'Color', [0.5 0.5 0.5], ...
               'LabelVerticalAlignment', 'bottom');
-        xline(fs0/2,  '-.', sprintf('Nyquist asli %.1f Hz', fs0/2), ...
+        xline(lp_cut,   '--', sprintf('%.1f Hz', lp_cut), 'Color', [0.75 0.10 0.10], ...
+              'LabelVerticalAlignment', 'bottom');
+        xline(fs0/2,    '-.', sprintf('Nyquist asli %.1f Hz', fs0/2), ...
               'Color', [0.35 0.35 0.35], 'LabelVerticalAlignment', 'top');
         grid on; box off
         xlabel('Frekuensi (Hz)'); ylabel('PSD (dB/Hz)');
         if panel == 1
             xlim([0 fs_target/2]);
             title('Seluruh pita', 'FontWeight', 'normal');
-            legend({'1. mentah', '3. setelah band-stop', ...
-                    '4. setelah resample (berimpit dengan 3)', ...
-                    '5. setelah low-pass'}, 'Location', 'southwest', 'Box', 'off');
+            legend({'1. mentah', '2. setelah resample (berimpit dengan 1)', ...
+                    '3. setelah penyaringan bersama'}, 'Location', 'southwest', 'Box', 'off');
         else
             xlim([40 fs_target/2]);
-            title('Perbesaran 40 Hz - Nyquist: takik 50 Hz dan lereng low-pass', ...
+            title('Perbesaran 40 Hz - Nyquist: takik notch dan lereng low-pass', ...
                   'FontWeight', 'normal');
-            % Pita di kanan garis ini hanya dimiliki kurva resample: sebelum resample
-            % sinyal tidak punya frekuensi setinggi itu.
+            % Pita di kanan garis ini hanya dimiliki kurva resample/tersaring: sebelum
+            % resample sinyal tidak punya frekuensi setinggi itu.
             xregion(fs0/2, fs_target/2, 'FaceColor', [0.20 0.60 0.30], ...
                     'FaceAlpha', 0.07, 'EdgeColor', 'none');
         end
