@@ -1,0 +1,12 @@
+# MATLAB
+*.asv
+*.mat.bak
+slprj/
+
+# Data mentah/rekaman -- terlalu besar dan spesifik-subjek untuk masuk repo
+data/raw/
+data/processed/
+
+# OS
+.DS_Store
+Thumbs.db
