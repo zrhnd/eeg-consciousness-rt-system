@@ -113,6 +113,26 @@ LOWPASS_CUTOFF  = 51.2;   % Hz, = 0,8 x 64 Hz (0,8 x Nyquist target) -- alasanny
                           % tidak terkait notch/high-pass di atas, lihat komentar
                           % di fungsi lowpass_bersama()
 
+% ---- Pembanding notch (analisis, BUKAN bagian pipeline utama, ditambahkan 5
+% September 2026) ---------------------------------------------------------------
+% FIR band-stop di bawah ini HANYA dipakai di Figur 4, membandingkan terhadap notch
+% IIR di atas. Ini rancangan lama yang sempat dipakai sebelum 4 September 2026 (lihat
+% "RIWAYAT PERUBAHAN FILTER"), dihidupkan lagi murni untuk bahan diskusi metodologi
+% dengan teman -- TIDAK memengaruhi data latih (windows.mat) sama sekali.
+BANDSTOP_LO    = 49.0;   % Hz
+BANDSTOP_HI    = 51.0;   % Hz
+BANDSTOP_TRANS = 1.0;    % Hz, lebar transisi -- menentukan jumlah tap fir1
+
+% Pita untuk menghitung SNR pembanding kedua notch (Figur 4). Sinyal = daya pita EEG
+% yang relevan secara klinis (0,5-40 Hz, batas bawah sama dengan cutoff high-pass di
+% atas); noise = sisa daya tepat di sekitar frekuensi jala-jala PLN setelah notch
+% bekerja (rentang sama dengan BANDSTOP di atas, supaya definisi "sekitar 50 Hz"-nya
+% konsisten dengan lebar band-stop yang dibandingkan). Definisi ini murni untuk
+% membandingkan DESAIN FILTER, bukan estimasi SNR EEG-vs-artefak secara umum -- tidak
+% ada sinyal EEG bersih (ground truth) yang tersedia untuk pembanding semacam itu.
+SNR_BAND_SINYAL = [0.5 40];   % Hz
+SNR_BAND_NOISE  = [48 52];    % Hz, = rentang BANDSTOP_LO-BANDSTOP_HI
+
 % TIDAK ADA AMBANG CLIPPING (keputusan 2 September 2026). Window yang mengandung
 % sampel terklip TETAP DIPAKAI seluruhnya. Proporsi sampel terkliipnya tetap dihitung
 % dan disimpan sebagai pct_clipped -- jadi kalau nanti perlu disaring atau dianalisis,
@@ -256,6 +276,17 @@ for i = 1:n_subjek
     eeg = lowpass_bersama(eeg, FS_TARGET, LOWPASS_CUTOFF);
     if rekam_figur, fig.tersaring = eeg; end
 
+    % ---- Cabang pembanding (analisis, BUKAN bagian pipeline utama) -- notch FIR
+    % band-stop menggantikan notch IIR di atas, high-pass dan low-pass tetap SAMA,
+    % supaya bedanya di Figur 4 murni berasal dari metode notch. Dihitung dari
+    % fig.resample (sinyal yang sama persis masuk ke notch_iir di atas), hanya untuk
+    % subjek FIGURE_CASE -- tidak pernah masuk ke X/y/windows.mat.
+    if rekam_figur
+        cmp = bandstop_fir(fig.resample, FS_TARGET, BANDSTOP_LO, BANDSTOP_HI, BANDSTOP_TRANS);
+        cmp = highpass_bersama(cmp, FS_TARGET, HIGHPASS_CUTOFF);
+        fig.tersaring_bandstop = lowpass_bersama(cmp, FS_TARGET, LOWPASS_CUTOFF);
+    end
+
     % ---- Mask clipping dipetakan ke kisi baru dengan tetangga-terdekat (biner,
     % jadi bukan interpolasi linear).
     terklip_rs = petakan_mask(terklip, implied_fs, FS_TARGET, n_target);
@@ -334,6 +365,7 @@ fprintf('\nTotal waktu: %.1f detik\n', toc(t_mulai_total));
 if ~isempty(FIGURE_CASE)
     if fig.aktif
         tampilkan_figur(fig, FS_TARGET, NOTCH_F0, HIGHPASS_CUTOFF, LOWPASS_CUTOFF, ...
+            BANDSTOP_LO, BANDSTOP_HI, SNR_BAND_SINYAL, SNR_BAND_NOISE, ...
             BIS_AMBANG_BAWAH, BIS_AMBANG_ATAS, BIS_INTERVAL, FIGURE_ZOOM_S, ...
             FIGURE_ZOOM_MODE, FIGURE_ZOOM_DARI);
     else
@@ -394,6 +426,34 @@ function y = lowpass_bersama(x, fs, cutoff)
     [z, p, k] = cheby1(8, 0.05, cutoff / (fs/2));
     [sos, g]  = zp2sos(z, p, k);
     y = filtfilt(sos, g, x);
+end
+
+
+function y = bandstop_fir(x, fs, lo, hi, trans_hz)
+% FIR band-stop, rancangan penyapisan jala-jala yang dipakai SEBELUM 4 September 2026
+% (lihat "RIWAYAT PERUBAHAN FILTER" di header berkas). Dipertahankan di sini HANYA
+% sebagai pembanding di Figur 4 -- tidak dipanggil di jalur pipeline utama, tidak
+% memengaruhi windows.mat.
+%
+% Jumlah tap dihitung dari lebar transisi (~3,3/lebar_transisi_ternormalisasi,
+% aturan Harris untuk filter Hamming default fir1), dibulatkan ke ganjil supaya
+% filter berfase-linear simetris genap.
+    n_tap = ceil(3.3 * fs / trans_hz);
+    if mod(n_tap, 2) == 0, n_tap = n_tap + 1; end
+    b = fir1(n_tap - 1, [lo hi] / (fs/2), 'stop');
+    y = filtfilt(b, 1, x);
+end
+
+
+function snr_db = hitung_snr(P, f, band_sinyal, band_noise)
+% SNR pembanding DESAIN FILTER notch (bukan estimasi SNR EEG-vs-artefak umum): daya
+% pita EEG yang relevan (band_sinyal) dibagi sisa daya di sekitar frekuensi jala-jala
+% PLN (band_noise) setelah notch bekerja. bandpower(...,'psd') mengintegralkan PSD
+% (keluaran pwelch) memakai aturan trapesium pada rentang frekuensi yang diberikan --
+% Signal Processing Toolbox.
+    p_sinyal = bandpower(P, f, band_sinyal, 'psd');
+    p_noise  = bandpower(P, f, band_noise, 'psd');
+    snr_db   = 10 * log10(p_sinyal / p_noise);
 end
 
 
@@ -582,7 +642,8 @@ function y = irfft_numpy(Xpos, n)
 end
 
 
-function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, ...
+function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, bs_lo, bs_hi, ...
+                          snr_band_sinyal, snr_band_noise, ...
                           amb_bawah, amb_atas, bis_interval, zoom_s, zoom_mode, zoom_dari)
 % Menampilkan satu subjek di tiap tahap pipeline: tiga figur, semuanya digambar dari
 % data yang DITANGKAP saat pipeline berjalan (bukan dihitung ulang), jadi yang terlihat
@@ -800,4 +861,49 @@ function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, ...
         end
     end
     sgtitle(sprintf('%s - pelabelan tiga zona dan window keluaran', F.nama), 'FontWeight', 'bold');
+
+    %% ---------------- FIGUR 4: pembanding notch FIR band-stop vs IIR ----------------
+    % Ditambahkan 5 September 2026, analisis/diskusi metodologi -- BUKAN bagian
+    % keluaran pipeline. Notch IIR (dipakai jalur utama, lihat Figur 1-2) dibandingkan
+    % terhadap notch FIR band-stop (rancangan lama sebelum 4 September 2026, lihat
+    % "RIWAYAT PERUBAHAN FILTER" di header berkas). High-pass dan low-pass SAMA pada
+    % kedua cabang, jadi bedanya di sini murni berasal dari metode notch-nya sendiri.
+    figure('Name', sprintf('%s - pembanding notch FIR band-stop vs IIR', F.nama), ...
+           'Color', 'w', 'Position', [160 80 1100 620]);
+
+    [P_fir, f_fir] = pwelch(F.tersaring_bandstop, hann(4096), 2048, 8192, fs_target);
+    [P_iir, f_iir] = pwelch(F.tersaring,          hann(4096), 2048, 8192, fs_target);
+    dB2 = @(P) 10*log10(max(P, realmin));
+
+    snr_fir = hitung_snr(P_fir, f_fir, snr_band_sinyal, snr_band_noise);
+    snr_iir = hitung_snr(P_iir, f_iir, snr_band_sinyal, snr_band_noise);
+
+    for panel = 1:2
+        subplot(1, 2, panel); hold on
+        plot(f_fir, dB2(P_fir), 'LineWidth', 1.4, 'Color', [0.80 0.40 0.10]);
+        plot(f_iir, dB2(P_iir), 'LineWidth', 1.4, 'Color', [0.10 0.35 0.65]);
+        xline(bs_lo,    ':',  'Color', [0.6 0.6 0.6]);
+        xline(bs_hi,    ':',  'Color', [0.6 0.6 0.6]);
+        xline(notch_f0, '--', sprintf('%.0f Hz', notch_f0), 'Color', [0.35 0.35 0.35], ...
+              'LabelVerticalAlignment', 'bottom');
+        grid on; box off
+        xlabel('Frekuensi (Hz)'); ylabel('PSD (dB/Hz)');
+        if panel == 1
+            xlim([0 fs_target/2]);
+            title('Seluruh pita', 'FontWeight', 'normal');
+            legend({sprintf('FIR band-stop %.0f-%.0f Hz  (SNR %.1f dB)', bs_lo, bs_hi, snr_fir), ...
+                    sprintf('IIR notch %.0f Hz  (SNR %.1f dB)', notch_f0, snr_iir)}, ...
+                   'Location', 'southwest', 'Box', 'off');
+        else
+            xlim([40 fs_target/2]);
+            title('Perbesaran 40 Hz - Nyquist: bentuk takik kedua metode', 'FontWeight', 'normal');
+        end
+    end
+    sgtitle(sprintf(['%s - pembanding notch FIR band-stop vs IIR   ' ...
+                     '(SNR = daya %.1f-%.1f Hz / daya %.0f-%.0f Hz)'], ...
+                    F.nama, snr_band_sinyal(1), snr_band_sinyal(2), ...
+                    snr_band_noise(1), snr_band_noise(2)), 'FontWeight', 'bold');
+
+    fprintf('SNR pembanding notch (%s): FIR band-stop %.2f dB | IIR %.2f dB\n', ...
+        F.nama, snr_fir, snr_iir);
 end
