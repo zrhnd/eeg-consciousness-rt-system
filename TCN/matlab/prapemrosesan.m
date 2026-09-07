@@ -3,10 +3,16 @@
 % Menghasilkan dataset window berlabel untuk pelatihan TCN dari berkas mentah
 % data/raw/case*.mat.
 %
-% Urutan tahap: resample ke 128 Hz -> band-stop FIR 49-51 Hz -> high-pass 0,5 Hz
-% -> low-pass 51,2 Hz -> koreksi DC offset -> segmentasi + label + normalisasi.
+% Urutan tahap: resample ke 128 Hz -> penyaringan jala-jala (lihat konstanta
+% NOTCH_UTAMA, tiga pilihan): 'FIR' = band-stop 49-51 Hz + high-pass 0,5 Hz +
+% low-pass 51,2 Hz terpisah (rancangan sendiri); 'IIR' = notch 50 Hz +
+% bandpass 0,5-63 Hz satu tahap (menyamai CTXSEG persis); 'FIR_BP' = band-stop
+% 49-51 Hz TAPI dengan bandpass 0,5-63 Hz satu tahap (memisahkan pengaruh
+% notch dari pengaruh pasca-filter, lihat docs/rencana-tcn.md Bagian B7) ->
+% koreksi DC offset -> segmentasi + label + normalisasi.
 %
-% Keluaran: data/processed/windows.mat (X, y, case_id, window_end_time_s, pct_clipped)
+% Keluaran: data/processed/windows.mat ('FIR'), windows_iir.mat ('IIR'), atau
+% windows_fir_bp.mat ('FIR_BP') (X, y, case_id, window_end_time_s, pct_clipped)
 %
 % Cara jalan:
 %   - VS Code : buka berkas ini, tekan tombol Run (atau MATLAB: Run File)
@@ -41,22 +47,45 @@ BIS_AMBANG_BAWAH = 65;    % BIS <  65          -> Tidak Sadar
 BIS_AMBANG_ATAS  = 85;    % BIS >  85          -> Sadar
                           % 65 <= BIS <= 85    -> dibuang (zona transisi)
 
-%% ---- Filter notch: band-stop FIR (jalur utama) ----
+%% ---- Pilihan notch jalur utama: 'FIR' (default), 'IIR', atau 'FIR_BP' ----
+% Menentukan filter mana yang dipakai untuk SELURUH windows.mat (bukan cuma
+% Figur 4). Dipakai untuk membandingkan FIR vs IIR lewat hasil klasifikasi TCN,
+% bukan cuma metrik SNR desain filter. Nama berkas keluaran mengikuti pilihan
+% ini supaya ketiga varian tidak saling menimpa.
+NOTCH_UTAMA = 'FIR';   % 'FIR', 'IIR', atau 'FIR_BP'
+
+%% ---- Filter notch: band-stop FIR ----
 % BANDSTOP_TRANS menentukan lebar transisi, yang menentukan jumlah tap fir1
 % (aturan Harris, lihat bandstop_fir()).
 BANDSTOP_LO     = 49.0;   % Hz
 BANDSTOP_HI     = 51.0;   % Hz
 BANDSTOP_TRANS  = 1.0;    % Hz, lebar transisi
 
-%% ---- Filter high-pass dan low-pass (dipakai bersama, jalur FIR maupun IIR) ----
+%% ---- Filter high-pass dan low-pass (jalur FIR saja) ----
 HIGHPASS_CUTOFF = 0.5;    % Hz
 LOWPASS_CUTOFF  = 51.2;   % Hz, = 0,8 x 64 Hz (0,8 x Nyquist target) -- menyamakan
                           % cutoff anti-aliasing decimate() pada jalur data uji Muse2
 
-%% ---- Notch IIR: cabang pembanding di Figur 4 saja (tidak memengaruhi windows.mat) ----
+%% ---- Filter notch: IIR + bandpass satu tahap (menyamai CTXSEG, diverifikasi
+%% langsung dari segmentasi/preprocessed1.m, 7 September 2026) ----
 NOTCH_F0     = 50.0;   % Hz, frekuensi jala-jala PLN
-NOTCH_WIDTH  = 0.6;    % 0-1, jarak relatif pole dari unit circle -- makin kecil,
-                       % makin sempit notch-nya
+NOTCH_WIDTH  = 0.6;    % lebar notch dalam Hz -- dipakai lewat r = 1 - pi*NOTCH_WIDTH/fs
+                       % (rumus desain bandwidth notch standar; BUKAN r = 1-NOTCH_WIDTH)
+IIR_BANDPASS_ATAS = 63.0;  % Hz, jalur IIR memakai bandpass(x,[0.5 63],fs) satu tahap
+                           % (fungsi bawaan MATLAB) menggantikan high-pass+low-pass terpisah
+
+% NOTCH_UTAMA diterjemahkan ke dua sumbu independen (notch x pasca-filter) --
+% lihat terapkan_notch()/terapkan_pasca() di bagian fungsi lokal.
+switch upper(NOTCH_UTAMA)
+    case 'FIR'
+        NOTCH_METODE = 'FIR'; PASCA_METODE = 'hplp';
+    case 'IIR'
+        NOTCH_METODE = 'IIR'; PASCA_METODE = 'bandpass';
+    case 'FIR_BP'
+        NOTCH_METODE = 'FIR'; PASCA_METODE = 'bandpass';
+    otherwise
+        error('NOTCH_UTAMA tidak dikenali: %s (harus FIR, IIR, atau FIR_BP)', NOTCH_UTAMA);
+end
 
 % Pita SNR pembanding FIR vs IIR (Figur 4): sinyal = 0,5-63 Hz (menyamakan batas
 % atas bandpass pra-pemrosesan skripsi teman/CTXSEG), noise = 48-52 Hz (rentang
@@ -93,8 +122,17 @@ if ~isfolder(DIR_HASIL), mkdir(DIR_HASIL); end
 
 fprintf('FS_TARGET=%d Hz | window %d sampel (%ds) | stride %d sampel (%ds)\n', ...
     FS_TARGET, WIN_N, WINDOW_S, STEP_N, STEP_S);
-fprintf('Notch %.1f-%.1f Hz (FIR band-stop) | high-pass %.1f Hz | low-pass %.1f Hz\n', ...
-    BANDSTOP_LO, BANDSTOP_HI, HIGHPASS_CUTOFF, LOWPASS_CUTOFF);
+if strcmpi(NOTCH_METODE, 'FIR')
+    ket_notch_ringkas = sprintf('FIR band-stop %.1f-%.1f Hz', BANDSTOP_LO, BANDSTOP_HI);
+else
+    ket_notch_ringkas = sprintf('IIR notch %.1f Hz', NOTCH_F0);
+end
+if strcmpi(PASCA_METODE, 'hplp')
+    ket_pasca_ringkas = sprintf('high-pass %.1f Hz + low-pass %.1f Hz terpisah', HIGHPASS_CUTOFF, LOWPASS_CUTOFF);
+else
+    ket_pasca_ringkas = sprintf('bandpass %.1f-%.1f Hz satu tahap', HIGHPASS_CUTOFF, IIR_BANDPASS_ATAS);
+end
+fprintf('NOTCH_UTAMA=%s -> notch: %s | pasca-filter: %s\n', NOTCH_UTAMA, ket_notch_ringkas, ket_pasca_ringkas);
 fprintf('Label: BIS<%d Tidak Sadar | BIS>%d Sadar | %d-%d dibuang (zona transisi)\n', ...
     BIS_AMBANG_BAWAH, BIS_AMBANG_ATAS, BIS_AMBANG_BAWAH, BIS_AMBANG_ATAS);
 fprintf('Clipping: tidak ditambal, tidak menggugurkan window, dicatat sebagai pct_clipped\n\n');
@@ -173,24 +211,40 @@ for i = 1:n_subjek
     eeg = resample_fft(eeg, n_target);
     if rekam_figur, fig.resample = eeg; end
 
-    %% ---- Filter Notch (Band-stop FIR) ----
-    eeg = bandstop_fir(eeg, FS_TARGET, BANDSTOP_LO, BANDSTOP_HI, BANDSTOP_TRANS);
-
-    %% ---- Filter High-pass ----
-    eeg = highpass_bersama(eeg, FS_TARGET, HIGHPASS_CUTOFF);
-
-    %% ---- Filter Low-pass ----
-    % Menyamakan bentuk spektral jalur data latih dan data uji (Muse 2): cutoff
-    % anti-aliasing decimate() ternormalisasi terhadap laju sumber, dan kedua
-    % jalur bersumber dari laju berbeda (~124,8 Hz vs 256 Hz).
-    eeg = lowpass_bersama(eeg, FS_TARGET, LOWPASS_CUTOFF);
+    %% ---- Filter Notch + Penyaringan Lanjutan (jalur utama: NOTCH_UTAMA) ----
+    % Notch (NOTCH_METODE) dan pasca-filter (PASCA_METODE) dua sumbu independen
+    % -- lihat penerjemahan NOTCH_UTAMA di bagian Konstanta.
+    eeg = terapkan_notch(eeg, FS_TARGET, NOTCH_METODE, BANDSTOP_LO, BANDSTOP_HI, ...
+        BANDSTOP_TRANS, NOTCH_F0, NOTCH_WIDTH);
+    eeg = terapkan_pasca(eeg, FS_TARGET, PASCA_METODE, HIGHPASS_CUTOFF, LOWPASS_CUTOFF, IIR_BANDPASS_ATAS);
     if rekam_figur, fig.tersaring = eeg; end
 
-    %% ---- Cabang Pembanding (Notch IIR, hanya untuk Figur 4) ----
+    %% ---- Cabang Pembanding: 4 kombinasi notch x pasca-filter (hanya untuk Figur 4) ----
+    % Memisahkan dua sumbu pilihan yang sebelumnya selalu berpasangan tetap
+    % (FIR selalu dengan hp/lp terpisah, IIR selalu dengan bandpass): notch
+    % (FIR/IIR) dan pasca-filter (hp/lp terpisah vs bandpass satu tahap),
+    % supaya bisa dilihat kombinasi mana yang benar-benar berpengaruh.
     if rekam_figur
-        cmp = notch_iir(fig.resample, FS_TARGET, NOTCH_F0, NOTCH_WIDTH);
-        cmp = highpass_bersama(cmp, FS_TARGET, HIGHPASS_CUTOFF);
-        fig.tersaring_notch_iir = lowpass_bersama(cmp, FS_TARGET, LOWPASS_CUTOFF);
+        fig.kombo = struct();
+        fig.kombo.fir_hplp = terapkan_notch(fig.resample, FS_TARGET, 'FIR', ...
+            BANDSTOP_LO, BANDSTOP_HI, BANDSTOP_TRANS, NOTCH_F0, NOTCH_WIDTH);
+        fig.kombo.fir_hplp = terapkan_pasca(fig.kombo.fir_hplp, FS_TARGET, 'hplp', ...
+            HIGHPASS_CUTOFF, LOWPASS_CUTOFF, IIR_BANDPASS_ATAS);
+
+        fig.kombo.fir_bp = terapkan_notch(fig.resample, FS_TARGET, 'FIR', ...
+            BANDSTOP_LO, BANDSTOP_HI, BANDSTOP_TRANS, NOTCH_F0, NOTCH_WIDTH);
+        fig.kombo.fir_bp = terapkan_pasca(fig.kombo.fir_bp, FS_TARGET, 'bandpass', ...
+            HIGHPASS_CUTOFF, LOWPASS_CUTOFF, IIR_BANDPASS_ATAS);
+
+        fig.kombo.iir_hplp = terapkan_notch(fig.resample, FS_TARGET, 'IIR', ...
+            BANDSTOP_LO, BANDSTOP_HI, BANDSTOP_TRANS, NOTCH_F0, NOTCH_WIDTH);
+        fig.kombo.iir_hplp = terapkan_pasca(fig.kombo.iir_hplp, FS_TARGET, 'hplp', ...
+            HIGHPASS_CUTOFF, LOWPASS_CUTOFF, IIR_BANDPASS_ATAS);
+
+        fig.kombo.iir_bp = terapkan_notch(fig.resample, FS_TARGET, 'IIR', ...
+            BANDSTOP_LO, BANDSTOP_HI, BANDSTOP_TRANS, NOTCH_F0, NOTCH_WIDTH);
+        fig.kombo.iir_bp = terapkan_pasca(fig.kombo.iir_bp, FS_TARGET, 'bandpass', ...
+            HIGHPASS_CUTOFF, LOWPASS_CUTOFF, IIR_BANDPASS_ATAS);
     end
 
     % Mask clipping dipetakan ke kisi baru dengan tetangga-terdekat (bukan interpolasi).
@@ -254,13 +308,24 @@ fprintf('Baseline mayoritas : %.2f%%  (akurasi model yang selalu menjawab kelas 
     100*max(mean(y==1), mean(y==0)));
 fprintf('%s\n\n', repmat('=', 1, 78));
 
-berkas_keluaran = fullfile(DIR_HASIL, 'windows.mat');
+switch upper(NOTCH_UTAMA)
+    case 'FIR'
+        nama_keluaran = 'windows.mat';
+        nama_manifest = 'manifest_matlab.csv';
+    case 'IIR'
+        nama_keluaran = 'windows_iir.mat';
+        nama_manifest = 'manifest_matlab_iir.csv';
+    case 'FIR_BP'
+        nama_keluaran = 'windows_fir_bp.mat';
+        nama_manifest = 'manifest_matlab_fir_bp.csv';
+end
+berkas_keluaran = fullfile(DIR_HASIL, nama_keluaran);
 save(berkas_keluaran, 'X', 'y', 'case_id', 'window_end_time_s', 'pct_clipped', '-v7.3');
-writetable(ringkas, fullfile(DIR_HASIL, 'manifest_matlab.csv'));
+writetable(ringkas, fullfile(DIR_HASIL, nama_manifest));
 
 info = dir(berkas_keluaran);
 fprintf('Disimpan: %s (%.1f MB)\n', berkas_keluaran, info.bytes/1e6);
-fprintf('Disimpan: %s\n', fullfile(DIR_HASIL, 'manifest_matlab.csv'));
+fprintf('Disimpan: %s\n', fullfile(DIR_HASIL, nama_manifest));
 fprintf('\nTotal waktu: %.1f detik\n', toc(t_mulai_total));
 
 %% ============================ FIGUR DIAGNOSTIK ============================
@@ -270,7 +335,7 @@ if ~isempty(FIGURE_CASE)
         tampilkan_figur(fig, FS_TARGET, NOTCH_F0, HIGHPASS_CUTOFF, LOWPASS_CUTOFF, ...
             BANDSTOP_LO, BANDSTOP_HI, SNR_BAND_SINYAL, SNR_BAND_NOISE, ...
             BIS_AMBANG_BAWAH, BIS_AMBANG_ATAS, BIS_INTERVAL, FIGURE_ZOOM_S, ...
-            FIGURE_ZOOM_MODE, FIGURE_ZOOM_DARI);
+            FIGURE_ZOOM_MODE, FIGURE_ZOOM_DARI, NOTCH_METODE, PASCA_METODE, IIR_BANDPASS_ATAS);
     else
         warning('FIGURE_CASE "%s" tidak ada di %s -- figur dilewati.', FIGURE_CASE, DIR_MENTAH);
     end
@@ -279,24 +344,67 @@ end
 %% ============================ FUNGSI LOKAL ============================
 
 function y = notch_iir(x, fs, f0, notch_width)
-% Notch IIR via penempatan zero-pole manual -- cabang pembanding di Figur 4 saja
-% (tidak memengaruhi windows.mat). Zero tepat di unit circle pada f0 (penolakan
-% sempurna di titik itu); pole didekatkan ke dalam (dikalikan 1-notch_width)
-% supaya filter stabil dan notch tidak sesempit satu titik matematis.
+% Notch IIR via penempatan zero-pole manual -- rumus dan parameter diverifikasi
+% persis menyamai segmentasi/preprocessed1.m milik CTXSEG (diperiksa langsung
+% 7 September 2026). Zero tepat di unit circle pada f0 (penolakan sempurna di
+% titik itu); radius pole r = 1 - pi*notch_width/fs (rumus desain bandwidth
+% notch standar -- notch_width di sini adalah lebar pita dalam Hz, BUKAN
+% "1-r" seperti sempat salah diasumsikan sebelumnya).
 %
 % Gain dinormalisasi terhadap DC: tanpa ini, poly(zeros)/poly(poles) punya
-% penguatan >1 di luar notch (~4x setelah filtfilt dua arah untuk parameter di
-% sini), yang membuat sinyal melonjak tanpa mengubah lebar/kedalaman notch itu
-% sendiri.
+% penguatan >1 di luar notch, yang membuat sinyal melonjak tanpa mengubah
+% lebar/kedalaman notch itu sendiri.
     fn = fs / 2;
     freqRatio = f0 / fn;
     zeros_ = [exp(1j*pi*freqRatio), exp(-1j*pi*freqRatio)];
-    poles_ = (1 - notch_width) * zeros_;
+    r_pole = 1 - (pi * notch_width / fs);
+    poles_ = r_pole * zeros_;
     b = poly(zeros_);
     a = poly(poles_);
     gain_dc = polyval(b, 1) / polyval(a, 1);
     b = b / gain_dc;
     y = filtfilt(b, a, x);
+end
+
+
+function y = terapkan_notch(x, fs, notch_metode, bs_lo, bs_hi, bs_trans, notch_f0, notch_width)
+% Tahap notch jala-jala saja, terpisah dari pasca-filter -- 'FIR' (band-stop)
+% atau 'IIR' (pole-zero, parameter menyamai CTXSEG).
+    if strcmpi(notch_metode, 'FIR')
+        y = bandstop_fir(x, fs, bs_lo, bs_hi, bs_trans);
+    else
+        y = notch_iir(x, fs, notch_f0, notch_width);
+    end
+end
+
+
+function y = terapkan_pasca(x, fs, pasca_metode, hp_cut, lp_cut, iir_bp_atas)
+% Tahap pasca-notch saja, terpisah dari notch -- 'hplp' (high-pass + low-pass
+% terpisah, rancangan sendiri) atau 'bandpass' (satu tahap 0,5-63 Hz, memakai
+% fungsi bandpass() bawaan MATLAB, menyamai CTXSEG).
+    if strcmpi(pasca_metode, 'hplp')
+        y = highpass_bersama(x, fs, hp_cut);
+        y = lowpass_bersama(y, fs, lp_cut);
+    else
+        y = bandpass(x, [hp_cut iir_bp_atas], fs);
+    end
+end
+
+
+function y = terapkan_jalur_notch(x, fs, metode, bs_lo, bs_hi, bs_trans, hp_cut, lp_cut, ...
+        notch_f0, notch_width, iir_bp_atas)
+% Rangkaian penyaringan jala-jala LENGKAP untuk jalur utama ('FIR' atau
+% 'IIR') -- notch dan pasca-filter berpasangan tetap sesuai rancangan yang
+% berlaku: FIR selalu dengan hp/lp terpisah, IIR selalu dengan bandpass satu
+% tahap (menyamai CTXSEG persis). Untuk menguji notch dan pasca-filter secara
+% independen (4 kombinasi), pakai terapkan_notch()/terapkan_pasca() langsung.
+    if strcmpi(metode, 'FIR')
+        y = terapkan_notch(x, fs, 'FIR', bs_lo, bs_hi, bs_trans, notch_f0, notch_width);
+        y = terapkan_pasca(y, fs, 'hplp', hp_cut, lp_cut, iir_bp_atas);
+    else
+        y = terapkan_notch(x, fs, 'IIR', bs_lo, bs_hi, bs_trans, notch_f0, notch_width);
+        y = terapkan_pasca(y, fs, 'bandpass', hp_cut, lp_cut, iir_bp_atas);
+    end
 end
 
 
@@ -505,7 +613,8 @@ end
 
 function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, bs_lo, bs_hi, ...
                           snr_band_sinyal, snr_band_noise, ...
-                          amb_bawah, amb_atas, bis_interval, zoom_s, zoom_mode, zoom_dari)
+                          amb_bawah, amb_atas, bis_interval, zoom_s, zoom_mode, zoom_dari, ...
+                          notch_metode, pasca_metode, iir_bp_atas)
 % Menampilkan satu subjek di tiap tahap pipeline: empat figur, semuanya digambar
 % dari data yang DITANGKAP saat pipeline berjalan (bukan dihitung ulang).
 %
@@ -516,6 +625,17 @@ function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, bs_lo, bs_hi, .
     fs0 = F.fs_asli;
     n0  = numel(F.mentah);
     n1  = numel(F.dc);
+
+    if strcmpi(notch_metode, 'FIR')
+        ket_notch_utama = sprintf('band-stop FIR %.0f-%.0f Hz', bs_lo, bs_hi);
+    else
+        ket_notch_utama = sprintf('notch IIR %.0f Hz', notch_f0);
+    end
+    if strcmpi(pasca_metode, 'hplp')
+        ket_pasca = sprintf('high-pass %.1f Hz + low-pass %.1f Hz', hp_cut, lp_cut);
+    else
+        ket_pasca = sprintf('bandpass %.1f-%.1f Hz satu tahap', hp_cut, iir_bp_atas);
+    end
 
     % ---- Tentukan cuplikan yang ditampilkan.
     if ~isempty(zoom_dari)
@@ -567,8 +687,8 @@ function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, bs_lo, bs_hi, .
     tahap = { ...
         w0, F.mentah(j0),    sprintf('1. Sinyal mentah  (%.2f Hz)', fs0),                    1 ; ...
         w1, F.resample(j1),  sprintf('2. Setelah resample ke %d Hz', fs_target),             0 ; ...
-        w1, F.tersaring(j1), sprintf('3. Setelah penyaringan bersama (band-stop %.0f-%.0f Hz + high-pass %.1f Hz + low-pass %.1f Hz)', ...
-                                      bs_lo, bs_hi, hp_cut, lp_cut),                          0 ; ...
+        w1, F.tersaring(j1), sprintf('3. Setelah penyaringan bersama (%s + %s)', ...
+                                      ket_notch_utama, ket_pasca),                            0 ; ...
         w1, F.dc(j1),        '4. Setelah koreksi DC offset (siap disegmentasi)',             0 };
 
     for k = 1:size(tahap, 1)
@@ -611,11 +731,21 @@ function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, bs_lo, bs_hi, .
         plot(f2, dB(P2), 'LineWidth', 1.0, 'Color', [0.15 0.50 0.25], 'LineStyle', '--');
         plot(f3, dB(P3), 'LineWidth', 1.6, 'Color', [0.10 0.35 0.65]);
         xline(hp_cut,   ':',  'Color', [0.5 0.5 0.5]);
-        xline(bs_lo,    ':',  'Color', [0.5 0.5 0.5]);
-        xline(bs_hi,    ':',  sprintf('band-stop %.0f-%.0f Hz', bs_lo, bs_hi), 'Color', [0.5 0.5 0.5], ...
-              'LabelVerticalAlignment', 'bottom');
-        xline(lp_cut,   '--', sprintf('%.1f Hz', lp_cut), 'Color', [0.75 0.10 0.10], ...
-              'LabelVerticalAlignment', 'bottom');
+        if strcmpi(notch_metode, 'FIR')
+            xline(bs_lo, ':',  'Color', [0.5 0.5 0.5]);
+            xline(bs_hi, ':',  sprintf('band-stop %.0f-%.0f Hz', bs_lo, bs_hi), 'Color', [0.5 0.5 0.5], ...
+                  'LabelVerticalAlignment', 'bottom');
+        else
+            xline(notch_f0,   ':',  sprintf('notch %.0f Hz', notch_f0), 'Color', [0.5 0.5 0.5], ...
+                  'LabelVerticalAlignment', 'bottom');
+        end
+        if strcmpi(pasca_metode, 'hplp')
+            xline(lp_cut, '--', sprintf('%.1f Hz', lp_cut), 'Color', [0.75 0.10 0.10], ...
+                  'LabelVerticalAlignment', 'bottom');
+        else
+            xline(iir_bp_atas, '--', sprintf('%.1f Hz', iir_bp_atas), 'Color', [0.75 0.10 0.10], ...
+                  'LabelVerticalAlignment', 'bottom');
+        end
         xline(fs0/2,    '-.', sprintf('Nyquist asli %.1f Hz', fs0/2), ...
               'Color', [0.35 0.35 0.35], 'LabelVerticalAlignment', 'top');
         grid on; box off
@@ -627,7 +757,7 @@ function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, bs_lo, bs_hi, .
                     '3. setelah penyaringan bersama'}, 'Location', 'southwest', 'Box', 'off');
         else
             xlim([40 fs_target/2]);
-            title('Perbesaran 40 Hz - Nyquist: takik band-stop dan lereng low-pass', ...
+            title('Perbesaran 40 Hz - Nyquist: bentuk penapisan jala-jala', ...
                   'FontWeight', 'normal');
             % Pita di kanan garis ini hanya dimiliki kurva resample/tersaring: sebelum
             % resample sinyal tidak punya frekuensi setinggi itu.
@@ -709,25 +839,39 @@ function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, bs_lo, bs_hi, .
     end
     sgtitle(sprintf('%s - pelabelan tiga zona dan window keluaran', F.nama), 'FontWeight', 'bold');
 
-    %% ---------------- FIGUR 4: pembanding notch FIR band-stop (jalur utama) vs IIR (pembanding) ----------------
-    % Analisis/diskusi metodologi -- BUKAN bagian keluaran pipeline. High-pass dan
-    % low-pass SAMA pada kedua cabang, jadi bedanya di sini murni dari metode notch.
-    figure('Name', sprintf('%s - pembanding notch FIR band-stop vs IIR', F.nama), ...
-           'Color', 'w', 'Position', [160 80 1100 620]);
+    %% ---------------- FIGUR 4: notch (FIR/IIR) x pasca-filter (hp/lp/bandpass), 4 kombinasi ----------------
+    % Analisis/diskusi metodologi -- BUKAN bagian keluaran pipeline. Memisahkan
+    % dua sumbu pilihan yang sebelumnya selalu berpasangan tetap: notch
+    % (FIR/IIR) dan pasca-filter (hp/lp terpisah vs bandpass satu tahap).
+    % Kombinasi "jalur utama" yang benar-benar dipakai untuk windows.mat
+    % ditandai tersendiri di legenda (mengikuti notch_utama).
+    kombo = { ...
+        'fir_hplp', 'FIR notch + hp/lp',      [0.80 0.40 0.10] ; ...
+        'fir_bp',   'FIR notch + bandpass',   [0.85 0.65 0.20] ; ...
+        'iir_hplp', 'IIR notch + hp/lp',      [0.35 0.55 0.85] ; ...
+        'iir_bp',   'IIR notch + bandpass',   [0.10 0.35 0.65] };
 
-    [P_fir, f_fir] = pwelch(F.tersaring,           hann(4096), 2048, 8192, fs_target);
-    [P_iir, f_iir] = pwelch(F.tersaring_notch_iir, hann(4096), 2048, 8192, fs_target);
+    kunci_utama = [lower(notch_metode) '_' pasca_metode];
+    kunci_utama = strrep(kunci_utama, '_bandpass', '_bp');
+
     dB2 = @(P) 10*log10(max(P, realmin));
+    n_kombo = size(kombo, 1);
+    Pk = cell(n_kombo, 1); fk = cell(n_kombo, 1); snrk = zeros(n_kombo, 1);
+    for i = 1:n_kombo
+        [Pk{i}, fk{i}] = pwelch(F.kombo.(kombo{i,1}), hann(4096), 2048, 8192, fs_target);
+        snrk(i) = hitung_snr(Pk{i}, fk{i}, snr_band_sinyal, snr_band_noise);
+    end
 
-    snr_fir = hitung_snr(P_fir, f_fir, snr_band_sinyal, snr_band_noise);
-    snr_iir = hitung_snr(P_iir, f_iir, snr_band_sinyal, snr_band_noise);
+    figure('Name', sprintf('%s - notch x pasca-filter, 4 kombinasi', F.nama), ...
+           'Color', 'w', 'Position', [160 80 1150 640]);
 
     for panel = 1:2
         subplot(1, 2, panel); hold on
-        plot(f_fir, dB2(P_fir), 'LineWidth', 1.4, 'Color', [0.80 0.40 0.10]);
-        plot(f_iir, dB2(P_iir), 'LineWidth', 1.4, 'Color', [0.10 0.35 0.65]);
-        xline(bs_lo,    ':',  'Color', [0.6 0.6 0.6]);
-        xline(bs_hi,    ':',  'Color', [0.6 0.6 0.6]);
+        for i = 1:n_kombo
+            lebar = 1.0;
+            if strcmp(kombo{i,1}, kunci_utama), lebar = 2.2; end
+            plot(fk{i}, dB2(Pk{i}), 'LineWidth', lebar, 'Color', kombo{i,3});
+        end
         xline(notch_f0, '--', sprintf('%.0f Hz', notch_f0), 'Color', [0.35 0.35 0.35], ...
               'LabelVerticalAlignment', 'bottom');
         grid on; box off
@@ -735,24 +879,27 @@ function tampilkan_figur(F, fs_target, notch_f0, hp_cut, lp_cut, bs_lo, bs_hi, .
         if panel == 1
             xlim([0 fs_target/2]);
             title('Seluruh pita', 'FontWeight', 'normal');
-            legend({sprintf('FIR band-stop %.0f-%.0f Hz  (SNR %.1f dB, jalur utama)', bs_lo, bs_hi, snr_fir), ...
-                    sprintf('IIR notch %.0f Hz  (SNR %.1f dB, pembanding)', notch_f0, snr_iir)}, ...
-                   'Location', 'southwest', 'Box', 'off');
-            % Anotasi SNR langsung di badan figur, bukan cuma di legend/command window.
-            text(0.98, 0.95, sprintf('SNR FIR: %.2f dB\nSNR IIR: %.2f dB\n\\Delta (FIR-IIR): %.2f dB', ...
-                                      snr_fir, snr_iir, snr_fir - snr_iir), ...
-                 'Units', 'normalized', 'HorizontalAlignment', 'right', 'VerticalAlignment', 'top', ...
-                 'FontSize', 9, 'BackgroundColor', [1 1 1 0.80], 'EdgeColor', [0.6 0.6 0.6]);
+            teks_legenda = cell(n_kombo, 1);
+            for i = 1:n_kombo
+                tanda = '';
+                if strcmp(kombo{i,1}, kunci_utama), tanda = ', JALUR UTAMA'; end
+                teks_legenda{i} = sprintf('%s  (SNR %.1f dB%s)', kombo{i,2}, snrk(i), tanda);
+            end
+            legend(teks_legenda, 'Location', 'southwest', 'Box', 'off', 'FontSize', 8);
         else
             xlim([40 fs_target/2]);
-            title('Perbesaran 40 Hz - Nyquist: bentuk takik kedua metode', 'FontWeight', 'normal');
+            title('Perbesaran 40 Hz - Nyquist: bentuk penapisan tiap kombinasi', 'FontWeight', 'normal');
         end
     end
-    sgtitle(sprintf(['%s - pembanding notch FIR band-stop (jalur utama) vs IIR (pembanding)   ' ...
+    sgtitle(sprintf(['%s - notch (FIR/IIR) x pasca-filter (hp/lp/bandpass), 4 kombinasi   ' ...
                      '(SNR = daya %.1f-%.1f Hz / daya %.0f-%.0f Hz)'], ...
                     F.nama, snr_band_sinyal(1), snr_band_sinyal(2), ...
                     snr_band_noise(1), snr_band_noise(2)), 'FontWeight', 'bold');
 
-    fprintf('SNR pembanding notch (%s): FIR band-stop %.2f dB | IIR %.2f dB\n', ...
-        F.nama, snr_fir, snr_iir);
+    fprintf('SNR 4 kombinasi notch x pasca-filter (%s):\n', F.nama);
+    for i = 1:n_kombo
+        tanda = '';
+        if strcmp(kombo{i,1}, kunci_utama), tanda = ' [JALUR UTAMA]'; end
+        fprintf('  %-22s %6.2f dB%s\n', kombo{i,2}, snrk(i), tanda);
+    end
 end
