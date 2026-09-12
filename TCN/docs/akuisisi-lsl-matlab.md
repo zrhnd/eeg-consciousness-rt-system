@@ -98,14 +98,14 @@ Batasan masalah proposal skripsi menetapkan kanal yang dipakai penelitian ini ad
 
 Jadi ambil `chunk(2,:)` (atau `vec(2)` untuk `pull_sample`) sebagai sinyal yang diproses lebih lanjut.
 
-**Peringatan**: urutan ini terverifikasi dari source code BlueMuse per commit yang diakses (Agustus 2026), bukan dari uji coba langsung ke perangkat. **Wajib dikonfirmasi ulang secara empiris** begitu Muse 2 asli tersambung (mis. cetak `result{1}.channel_count()` dan/atau label kanal dari metadata stream, lihat `HandleMetaData.m` di repo yang sama) sebelum dipakai untuk akuisisi data uji sungguhan — jangan asumsikan buta dari dokumentasi saja.
+**Sudah dikonfirmasi empiris (12 September 2026)**: urutan ini awalnya cuma terverifikasi dari source code BlueMuse (Agustus 2026), tapi sekarang sudah diuji langsung ke perangkat Muse 2 sungguhan oleh user (di laptopnya sendiri) — urutan kanal TP9-AF7-AF8-TP10 (AF7 di indeks ke-2) **cocok persis** dengan dugaan dari source code. Tidak perlu diverifikasi ulang lagi kecuali BlueMuse di-*update* ke versi yang berbeda dari yang dipakai saat pengujian ini.
 
 ## 5. Yang Belum Dikerjakan / Perlu Diverifikasi Saat Implementasi
 
 - [x] Instalasi `liblsl-Matlab` — **sudah selesai**, dan sekarang tersalin ke dalam repo di `external/liblsl-Matlab` (Bagian 1), terverifikasi berfungsi mandiri (`lsl_loadlib()` berhasil, versi 114).
 - [ ] Script MATLAB proyek ini pakai `addpath` relatif ke `external/liblsl-Matlab` seperti dicontohkan di Bagian 1, bukan mengandalkan path global komputer.
-- [ ] Coba `ReceiveData.m`/`ReceiveDataInChunks.m` (Bagian 2-3) dengan BlueMuse benar-benar streaming dari Muse 2 asli (bukan cuma cek `lsl_loadlib()` tanpa stream aktif) — belum diuji end-to-end.
-- [ ] Verifikasi empiris urutan & jumlah kanal langsung dari metadata stream BlueMuse (Bagian 4), bukan cuma dari source code.
+- [x] Coba `ReceiveData.m`/`ReceiveDataInChunks.m` (Bagian 2-3) dengan BlueMuse benar-benar streaming dari Muse 2 asli — **selesai, berhasil** (12 September 2026, diuji user di laptopnya sendiri): BlueMuse terpasang lewat `Install.ps1` (perlu Developer Mode diaktifkan dulu di Settings -> Privacy & Security -> For Developers, dan `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` supaya skrip PowerShell-nya bisa jalan), Muse 2 tersambung, MATLAB berhasil menerima data lewat `pull_chunk`.
+- [x] Verifikasi empiris urutan & jumlah kanal langsung dari metadata stream BlueMuse (Bagian 4) — **selesai, berhasil** (12 September 2026): urutan kanal cocok persis dengan dugaan dari source code (AF7 di indeks ke-2).
 - [ ] Rancang buffer sliding-window (30s/5s) di MATLAB berbasis `pull_chunk`, disambungkan ke pipeline pra-pemrosesan (notch → lowpass/decimate → DC offset → normalisasi) yang sudah diporting dari pipeline pra-pemrosesan (commit `81e14e4`).
 - [ ] Uji end-to-end: BlueMuse streaming → MATLAB inlet → buffer → klasifikasi TCN → tampil di GUI, sekaligus ukur waktu komputasinya (rumusan masalah #3).
 
