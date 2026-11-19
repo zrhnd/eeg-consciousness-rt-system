@@ -6,7 +6,7 @@ NOTCH_WIDTH = 0.6;
 BP_HZ       = [0.5 63];
 ORDE_BP     = 6;
 
-eeg = double(eegMentah(:)).';
+eeg = isiTakFinit(double(eegMentah(:)).');
 
 if abs(fsAsli - FS_TARGET) > 1e-6
     n_target = round(numel(eeg) / fsAsli * FS_TARGET);
@@ -81,4 +81,17 @@ function y = irfft_cepat(Xpos, n)
     end
 
     y = real(ifft(Y));
+end
+
+
+function x = isiTakFinit(x)
+% Sampel NaN/Inf dari aliran (paket Muse/BlueMuse yang hilang) diisi
+% interpolasi linear dari tetangga finitnya. filtfilt menolak masukan
+% tak-finit ("Expected input signal to be finite") sehingga satu sampel
+% rusak saja menghentikan timer GUI selama sampel itu masih di buffer.
+    rusak = ~isfinite(x);
+    if ~any(rusak), return; end
+    if all(rusak), x(:) = 0; return; end
+    x(rusak) = NaN;
+    x = fillmissing(x, 'linear', 'EndValues', 'nearest');
 end

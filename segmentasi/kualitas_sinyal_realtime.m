@@ -37,6 +37,18 @@ AMBANG_RASIO_TINGGI = 0.5; % antara 0,041 (longgar) dan 0,993 (mengambang)
 FREK_POTONG = 40;          % Hz -- lihat catatan pemilihan pita di docs/rencana-gui.md Bagian 4
 
 sinyalMentah = double(sinyalMentah(:));
+% Sampel NaN/Inf (paket hilang dari aliran) membuat pwelch gagal. Kalau tidak
+% ada satu pun sampel yang valid, tidak ada EEG sama sekali -> diperlakukan
+% seperti elektroda lepas; selain itu sampel rusak diisi interpolasi linear.
+rusak = ~isfinite(sinyalMentah);
+if all(rusak)
+    kategori = "mengambang";
+    skor = struct('std', NaN, 'rasioDayaTinggi', NaN);
+    return
+elseif any(rusak)
+    sinyalMentah(rusak) = NaN;
+    sinyalMentah = fillmissing(sinyalMentah, 'linear', 'EndValues', 'nearest');
+end
 s = std(sinyalMentah);
 skor = struct('std', s, 'rasioDayaTinggi', NaN);
 
