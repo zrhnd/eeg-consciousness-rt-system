@@ -16,11 +16,12 @@ Muse 2 (256 Hz) --BLE--> BlueMuse --LSL--> Akuisisi & Pra-pemrosesan real-time
 
 | Folder | Milik | Isi |
 |---|---|---|
-| `segmentasi/` | Kolaborator (CTXSEG) | Akuisisi, pra-pemrosesan real-time, dan segmentasi adaptif |
+| `segmentasi/` | Moh Anas Masrur | Akuisisi, pra-pemrosesan real-time, dan segmentasi adaptif |
+| `Sistem/` | Moh Anas Masrur | Sistem lengkap skripsi CTXSEG: pelatihan TCN dengan segmentasi CTXSEG, GUI real-time, GUI replay, program pengujian, data rekaman Muse 2, dan hasil pengujian (lihat `Sistem/README.md`) |
 | `TCN/` | Muhammad Zurin Hanandi Abdillah | Model TCN, GUI, dan dokumentasi pendukungnya |
 | `external/` | Bersama | Dependensi pihak ketiga (`liblsl-Matlab` untuk menerima stream LSL di MATLAB) |
 
-Masing-masing hanya menyunting isi folder miliknya sendiri. Struktur di dalam `segmentasi/` dan `TCN/` bebas ditata oleh pemiliknya masing-masing.
+Masing-masing hanya menyunting isi folder miliknya sendiri. Struktur di dalam `segmentasi/`, `Sistem/`, dan `TCN/` bebas ditata oleh pemiliknya masing-masing.
 
 ## Requirement
 
