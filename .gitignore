@@ -10,3 +10,14 @@ data/processed/
 # OS
 .DS_Store
 Thumbs.db
+
+# Cache hasil segmentasi CTXSEG (1,1 GB, melebihi batas GitHub 100 MB).
+# Dibuat ulang oleh pelatihan/main_pelatihan.m.
+hasil/segmented_ctxseg.mat
+
+# Checkpoint dan status pelatihan TCN
+tcn/hasil/**/checkpoint*/
+tcn/hasil/**/state_*.mat
+
+# Rekaman baru dari aplikasi GUI
+gui/rekaman/
