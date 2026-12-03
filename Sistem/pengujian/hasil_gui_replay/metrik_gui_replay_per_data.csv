@@ -1,0 +1,25 @@
+metode,data,n,akurasi,pindah,pindah_per_menit,konsistensi,dikoreksi
+CTXSEG,Subjek 1,707,100,0,0,100,0
+CTXSEG,Subjek 2,731,100,0,0,100,0
+CTXSEG,Subjek 3,786,97.4554707379135,14,1.4,98.2165605095541,0
+CTXSEG,Subjek 4,788,100,0,0,100,0
+CTXSEG,Subjek 5,755,96.0264900662252,24,2.4,96.816976127321,0
+CTXSEG,Pasien RS,6579,93.0080559355525,106,1.24997366014624,98.3885679537853,0
+Sliding window 8 s,Subjek 1,69,100,0,0,100,0
+Sliding window 8 s,Subjek 2,74,100,0,0,100,0
+Sliding window 8 s,Subjek 3,74,95.9459459459459,6,0.6,91.7808219178082,0
+Sliding window 8 s,Subjek 4,74,100,0,0,100,0
+Sliding window 8 s,Subjek 5,74,97.2972972972973,4,0.4,94.5205479452055,0
+Sliding window 8 s,Pasien RS,635,93.7007874015748,44,0.519480899022546,93.0599369085173,0
+CTXSEG + koreksi noise,Subjek 1,707,100,0,0,100,0
+CTXSEG + koreksi noise,Subjek 2,731,100,0,0,100,0
+CTXSEG + koreksi noise,Subjek 3,786,100,0,0,100,20
+CTXSEG + koreksi noise,Subjek 4,788,100,0,0,100,0
+CTXSEG + koreksi noise,Subjek 5,755,100,0,0,100,30
+CTXSEG + koreksi noise,Pasien RS,6579,94.9384404924761,20,0.235844086820045,99.6959562176954,161
+Sliding window 8 s + koreksi noise,Subjek 1,69,100,0,0,100,0
+Sliding window 8 s + koreksi noise,Subjek 2,74,100,0,0,100,0
+Sliding window 8 s + koreksi noise,Subjek 3,74,95.9459459459459,6,0.6,91.7808219178082,0
+Sliding window 8 s + koreksi noise,Subjek 4,74,100,0,0,100,0
+Sliding window 8 s + koreksi noise,Subjek 5,74,97.2972972972973,4,0.4,94.5205479452055,0
+Sliding window 8 s + koreksi noise,Pasien RS,635,93.7007874015748,44,0.519480899022546,93.0599369085173,0

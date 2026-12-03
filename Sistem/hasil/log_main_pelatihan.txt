@@ -1,0 +1,51 @@
+1. Pembacaan dataset, pra-pemrosesan, dan pelabelan BIS
+   case1    62.7 menit
+   case2    81.5 menit
+   case3   217.9 menit
+   case4    65.0 menit
+   case5    40.3 menit
+   case6    83.8 menit
+   case7   100.9 menit
+   case8   132.5 menit
+   case9    99.6 menit
+   case10  103.3 menit
+   case11  223.6 menit
+   case12  339.0 menit
+   case13   68.2 menit
+   case14   52.0 menit
+   case15  219.7 menit
+   case16  119.5 menit
+   case17  126.6 menit
+   case18   61.8 menit
+   case19   72.6 menit
+   case20  162.5 menit
+   case21  156.0 menit
+   case22   38.6 menit
+   case23   97.0 menit
+   case24   63.0 menit
+
+2. Segmentasi CTXSEG (w = 8 s = 1024 sampel, s = 1)
+   alpha = 0.150   Count =    869.1  Delay =  3.905 s  Sens = 0.9537  Sim = 0.01370  Segmen = 20883  Median = 8.008 s
+   alpha = 0.100   Count =    868.7  Delay =  3.843 s  Sens = 0.9474  Sim = 0.01377  Segmen = 20872  Median = 8.008 s
+   alpha = 0.050   Count =    866.2  Delay =  4.014 s  Sens = 0.9501  Sim = 0.01197  Segmen = 20814  Median = 8.008 s
+   alpha = 0.025   Count =    852.1  Delay =  4.293 s  Sens = 0.9511  Sim = 0.01252  Segmen = 20475  Median = 8.016 s
+   alpha = 0.010   Count =    790.1  Delay =  5.199 s  Sens = 0.9295  Sim = 0.01244  Segmen = 18986  Median = 8.055 s
+   alpha = 0.001   Count =    615.0  Delay =  6.951 s  Sens = 0.9065  Sim = 0.01243  Segmen = 14785  Median = 8.641 s
+
+2. Segmentasi CTXSEG (w = 0.5 s = 64 sampel, s = 1)
+   alpha = 0.150   Count =  11052.2  Delay =  0.421 s  Sens = 1.0000  Sim = 0.00400  Segmen = 265276  Median = 0.547 s
+   alpha = 0.100   Count =  10213.0  Delay =  0.492 s  Sens = 1.0000  Sim = 0.00435  Segmen = 245135  Median = 0.578 s
+   alpha = 0.050   Count =   8920.5  Delay =  0.717 s  Sens = 1.0000  Sim = 0.00479  Segmen = 214116  Median = 0.641 s
+   alpha = 0.025   Count =   7788.7  Delay =  0.939 s  Sens = 1.0000  Sim = 0.00525  Segmen = 186953  Median = 0.703 s
+   alpha = 0.010   Count =   6504.1  Delay =  1.911 s  Sens = 0.9894  Sim = 0.00540  Segmen = 156123  Median = 0.781 s
+   alpha = 0.001   Count =   4102.5  Delay =  4.592 s  Sens = 0.9464  Sim = 0.00640  Segmen = 98485  Median = 1.008 s
+
+3. w = 8 s: skor = [0.4057   0.4084   0.3846   0.3460   0.1940  -0.0810], alpha terbaik = 0.100
+
+3. w = 0.5 s: skor = [0.9124   0.8973   0.8486   0.8007   0.5786  -0.0472], alpha terbaik = 0.150
+   Alpha terpilih untuk data latih (w = 8 s) = 0.100
+
+4. Pelabelan segmen dan normalisasi (alpha = 0.100)
+   Segmen valid = 19441 (Sadar 1306, Tidak Sadar 18135)
+
+5. Tersimpan: C:\Skripsi\sistem\pelatihan\..\hasil\segmented_ctxseg.mat

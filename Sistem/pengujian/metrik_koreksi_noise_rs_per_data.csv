@@ -1,0 +1,25 @@
+metode,data,n,benar_persen,pindah,dikoreksi
+CTXSEG,1,707,100,0,0
+CTXSEG,2,731,100,0,0
+CTXSEG,3,786,97.4554707379135,14,0
+CTXSEG,4,788,100,0,0
+CTXSEG,5,755,96.0264900662252,24,0
+CTXSEG,6,6927,93.2005197055002,124,0
+Sliding window 8 s,1,552,100,0,0
+Sliding window 8 s,2,592,100,0,0
+Sliding window 8 s,3,592,97.972972972973,20,0
+Sliding window 8 s,4,592,100,0,0
+Sliding window 8 s,5,592,96.6216216216216,12,0
+Sliding window 8 s,6,5079,93.325457767277,104,0
+CTXSEG + koreksi noise,1,707,100,0,0
+CTXSEG + koreksi noise,2,731,100,0,0
+CTXSEG + koreksi noise,3,786,100,0,20
+CTXSEG + koreksi noise,4,788,100,0,0
+CTXSEG + koreksi noise,5,755,100,0,30
+CTXSEG + koreksi noise,6,6927,95.3803955536307,18,171
+Sliding window 8 s + koreksi noise,1,552,100,0,0
+Sliding window 8 s + koreksi noise,2,592,100,0,0
+Sliding window 8 s + koreksi noise,3,592,100,0,12
+Sliding window 8 s + koreksi noise,4,592,100,0,0
+Sliding window 8 s + koreksi noise,5,592,98.3108108108108,2,10
+Sliding window 8 s + koreksi noise,6,5079,95.0580822996653,22,110

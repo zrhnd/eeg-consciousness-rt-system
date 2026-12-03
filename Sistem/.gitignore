@@ -1,0 +1,3 @@
+# Cache hasil segmentasi CTXSEG (1,1 GB, melebihi batas GitHub 100 MB).
+# Dibuat ulang oleh pelatihan/main_pelatihan.m.
+hasil/segmented_ctxseg.mat
